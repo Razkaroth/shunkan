@@ -44,4 +44,33 @@ describe("writeFileAtomicSync", () => {
 		assert.equal(fs.readFileSync(file, "utf8"), '{"ok":true}');
 		assert.ok(synced.some((entry) => entry === `open:${dir}`), `parent directory was not opened: ${synced.join(",")}`);
 	});
+
+	it("keeps a successful write when the parent directory fsync returns EINVAL", () => {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-atomic-einval-"));
+		const file = path.join(dir, "record.json");
+		fs.writeFileSync(file, "old");
+		const originalOpen = fs.openSync;
+		const originalFsync = fs.fsyncSync;
+		let directoryFd: number | undefined;
+		fs.openSync = ((target: fs.PathLike, flags: fs.OpenMode, mode?: fs.Mode) => {
+			const fd = originalOpen(target, flags, mode);
+			if (typeof target === "string" && target === dir) directoryFd = fd;
+			return fd;
+		}) as typeof fs.openSync;
+		fs.fsyncSync = ((fd: number) => {
+			if (fd === directoryFd) {
+				const error = new Error("EINVAL: invalid argument, fsync") as NodeJS.ErrnoException;
+				error.code = "EINVAL";
+				throw error;
+			}
+			return originalFsync(fd);
+		}) as typeof fs.fsyncSync;
+		try {
+			writeFileAtomicSync(file, '{"ok":true}');
+		} finally {
+			fs.openSync = originalOpen;
+			fs.fsyncSync = originalFsync;
+		}
+		assert.equal(fs.readFileSync(file, "utf8"), '{"ok":true}');
+	});
 });
