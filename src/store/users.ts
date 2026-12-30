@@ -21,13 +21,19 @@ import {
 	type Profile,
 } from "../core/users.ts";
 
+function isPinHash(value: unknown): value is string {
+	return typeof value === "string" && (value.startsWith("$argon2id$") || value.startsWith("scrypt$"));
+}
+
 export interface SessionEntry {
 	userId: string;
 	createdAt: string;
+	lastSeenAt: string;
 }
 
-/** Sessions older than this are dropped whenever a new one is issued. */
-const SESSION_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+/** Sliding session lifetime. A session idle longer than this is refused. */
+export const SESSION_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+export const SESSION_MAX_AGE_SEC = SESSION_MAX_AGE_MS / 1000;
 
 function readJson(file: string): unknown {
 	try {
@@ -54,7 +60,7 @@ function sanitizeProfile(raw: unknown): Profile | null {
 		name: r.name,
 		color: r.color,
 		role: r.role,
-		...(isValidPin(r.pin) ? { pin: r.pin } : {}),
+		...(isPinHash(r.pinHash) ? { pinHash: r.pinHash } : isValidPin(r.pin) ? { pin: r.pin } : {}),
 		...(isStripeCustomerId(r.stripeCustomerId) ? { stripeCustomerId: r.stripeCustomerId } : {}),
 		...(isOwnerId(r.ownerId) ? { ownerId: r.ownerId } : {}),
 		...(r.trial === true ? { trial: true } : {}),
@@ -71,6 +77,13 @@ export function readProfiles(): Profile[] {
 	const raw = readJson(INSTALL.users) as { profiles?: unknown } | null;
 	if (!raw || !Array.isArray(raw.profiles)) return [];
 	return raw.profiles.map(sanitizeProfile).filter((p): p is Profile => p !== null);
+}
+
+/** Unsanitized profile rows, including leftover plaintext PINs. */
+export function readRawProfiles(): Record<string, unknown>[] {
+	const raw = readJson(INSTALL.users) as { profiles?: unknown } | null;
+	if (!raw || !Array.isArray(raw.profiles)) return [];
+	return raw.profiles.filter((row): row is Record<string, unknown> => !!row && typeof row === "object");
 }
 
 export function writeProfiles(profiles: readonly Profile[]): void {
@@ -95,25 +108,49 @@ function readSessions(): Record<string, SessionEntry> {
 	const out: Record<string, SessionEntry> = {};
 	for (const [id, entry] of Object.entries(raw as Record<string, unknown>)) {
 		const e = entry as Partial<SessionEntry> | null;
-		if (e && isUserId(e.userId) && typeof e.createdAt === "string") out[id] = { userId: e.userId, createdAt: e.createdAt };
+		if (e && isUserId(e.userId) && typeof e.createdAt === "string") {
+			out[id] = {
+				userId: e.userId,
+				createdAt: e.createdAt,
+				lastSeenAt: typeof e.lastSeenAt === "string" ? e.lastSeenAt : e.createdAt,
+			};
+		}
 	}
 	return out;
+}
+
+function sessionFresh(entry: SessionEntry, now: number): boolean {
+	const seen = Date.parse(entry.lastSeenAt || entry.createdAt);
+	return Number.isFinite(seen) && now - seen < SESSION_MAX_AGE_MS;
 }
 
 /** Issue a random session id bound to the profile. */
 export function createSession(userId: string): string {
 	const now = Date.now();
 	const sessions = Object.fromEntries(
-		Object.entries(readSessions()).filter(([, e]) => now - Date.parse(e.createdAt) < SESSION_MAX_AGE_MS),
+		Object.entries(readSessions()).filter(([, e]) => sessionFresh(e, now)),
 	);
 	const id = crypto.randomBytes(32).toString("hex");
-	sessions[id] = { userId, createdAt: new Date(now).toISOString() };
+	const stamp = new Date(now).toISOString();
+	sessions[id] = { userId, createdAt: stamp, lastSeenAt: stamp };
 	writeJson(INSTALL.sessions, sessions);
 	return id;
 }
 
 export function sessionUserId(sessionId: string): string | null {
-	return readSessions()[sessionId]?.userId ?? null;
+	const sessions = readSessions();
+	const entry = sessions[sessionId];
+	if (!entry) return null;
+	const now = Date.now();
+	if (!sessionFresh(entry, now)) {
+		delete sessions[sessionId];
+		writeJson(INSTALL.sessions, sessions);
+		return null;
+	}
+	entry.lastSeenAt = new Date(now).toISOString();
+	sessions[sessionId] = entry;
+	writeJson(INSTALL.sessions, sessions);
+	return entry.userId;
 }
 
 export function deleteSession(sessionId: string): void {

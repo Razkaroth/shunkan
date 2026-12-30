@@ -23,16 +23,16 @@ export async function POST(req: Request) {
 	const accountId = await requestAccountId(req);
 	if (!accountId) {
 		try {
-			const sessionId = unlockUnsignedTrial(body.id, body.pin);
-			return Response.json({ ok: true }, { headers: { "Set-Cookie": sessionCookieHeader(sessionId) } });
+			const sessionId = unlockUnsignedTrial(body.id, body.pin, req);
+			return Response.json({ ok: true }, { headers: { "Set-Cookie": sessionCookieHeader(sessionId, req) } });
 		} catch (err) {
-			if (err instanceof TrialError && err.message === "Wrong PIN.") return trialErrorResponse(err);
+			if (err instanceof TrialError && err.message === "Could not open that profile.") return trialErrorResponse(err);
 			return loginRedirect(req);
 		}
 	}
 	try {
-		const sessionId = unlockProfile(body.id, body.pin, accountId);
-		return Response.json({ ok: true }, { headers: { "Set-Cookie": sessionCookieHeader(sessionId) } });
+		const sessionId = unlockProfile(body.id, body.pin, accountId, req);
+		return Response.json({ ok: true }, { headers: { "Set-Cookie": sessionCookieHeader(sessionId, req) } });
 	} catch (err) {
 		return usersErrorResponse(err);
 	}
@@ -40,5 +40,5 @@ export async function POST(req: Request) {
 
 export function DELETE(req: Request) {
 	endSession(req);
-	return Response.json({ ok: true }, { headers: { "Set-Cookie": clearedSessionCookieHeader() } });
+	return Response.json({ ok: true }, { headers: { "Set-Cookie": clearedSessionCookieHeader(req) } });
 }

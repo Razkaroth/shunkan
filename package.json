@@ -29,6 +29,7 @@
 		"@modelcontextprotocol/sdk": "1.32.1",
 		"@mozilla/readability": "^0.6.0",
 		"@napi-rs/canvas": "1.0.9",
+		"@node-rs/argon2": "^2.0.2",
 		"@payloadcms/db-mongodb": "^3.92.1",
 		"@payloadcms/next": "^3.92.1",
 		"@payloadcms/richtext-lexical": "^3.92.1",

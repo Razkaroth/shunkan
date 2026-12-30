@@ -14,7 +14,7 @@ export async function POST(req: Request) {
 	if (!trialBrowserAllowed(req)) return Response.json({ error: "Open this from LearnHarness." }, { status: 403 });
 	try {
 		const { profileId, sessionId } = redeemTrialCode(req, body);
-		const headers = sessionId ? { "Set-Cookie": sessionCookieHeader(sessionId) } : undefined;
+		const headers = sessionId ? { "Set-Cookie": sessionCookieHeader(sessionId, req) } : undefined;
 		return Response.json({ profileId, signedIn: sessionId !== null }, { status: 201, headers });
 	} catch (err) {
 		return trialErrorResponse(err);

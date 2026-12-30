@@ -84,7 +84,7 @@ export function logicalKey(file: string): string | null {
 function kindFor(key: string): string {
 	if (key === "install/auth.json" || key.startsWith("install/.auth.json.tmp-")) return "keys";
 	if (key.startsWith("install/") && key.includes("credentials")) return "subscription";
-	if (key === "users.json" || key === "host.json" || key === "sessions.json") return "profile";
+	if (key === "users.json" || key === "host.json" || key === "sessions.json" || key === "pin-attempts.json") return "profile";
 	if (key === "settings.json" || key.endsWith("/settings.json")) return "settings";
 	if (key === "chats" || key.startsWith("chats/") || key.includes("/chats/")) return "chat";
 	if (key === "jobs" || key.startsWith("jobs/") || key.includes("/jobs/")) return "job";

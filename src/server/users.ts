@@ -12,8 +12,7 @@
  *   edits anyone.
  * - Only the admin deletes, never an admin profile (so never itself).
  *
- * The PIN only gates opening a profile through the app. Local profiles,
- * not authentication; nothing is encrypted.
+ * The PIN gates opening a profile through the app. Stored PINs are hashed.
  */
 
 import * as fs from "../persistence/data-file.ts";
@@ -25,6 +24,7 @@ import {
 	isStripeCustomerId,
 	isValidPin,
 	normalizeProfileName,
+	profileHasPin,
 	profileNameProblem,
 	publicProfile,
 	type Profile,
@@ -39,11 +39,20 @@ import {
 	mintUserId,
 	readHostSettings,
 	readProfiles,
+	readRawProfiles,
 	registryExists,
 	sessionUserId,
+	SESSION_MAX_AGE_SEC,
 	writeHostSettings,
 	writeProfiles,
 } from "../store/users.ts";
+import { hashPin, verifyPinHash } from "./pin-hash.ts";
+import {
+	clearPinFailures,
+	PIN_UNLOCK_FAILED,
+	pinAttemptBlocked,
+	recordPinFailure,
+} from "../store/pin-attempts.ts";
 import { readSettings, writeSettings } from "../store/settings.ts";
 import { isAppLanguage, type AppLanguage } from "../core/i18n.ts";
 import { resolveSettings } from "../core/settings-resolution.ts";
@@ -111,14 +120,107 @@ export async function requestBoundProfile(req: Request | undefined): Promise<Pro
 	return profile;
 }
 
-/** Session cookie: no Max-Age, so a closed app or browser lands on the
- *  select screen again. */
-export function sessionCookieHeader(sessionId: string): string {
-	return `${SESSION_COOKIE}=${encodeURIComponent(sessionId)}; Path=/; HttpOnly; SameSite=Lax`;
+export function requestIsHttps(req: Request | undefined): boolean {
+	if (!req) return false;
+	const forwarded = req.headers.get("x-forwarded-proto");
+	if (forwarded) return forwarded.split(",")[0]!.trim() === "https";
+	try {
+		return new URL(req.url).protocol === "https:";
+	} catch {
+		return false;
+	}
 }
 
-export function clearedSessionCookieHeader(): string {
-	return `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`;
+export function requestClientIp(req: Request | undefined): string | null {
+	if (!req) return null;
+	const forwarded = req.headers.get("x-forwarded-for");
+	if (forwarded) {
+		const first = forwarded.split(",")[0]!.trim();
+		if (first) return first;
+	}
+	const realIp = req.headers.get("x-real-ip")?.trim();
+	return realIp || null;
+}
+
+function cookieSecure(req: Request | undefined): string {
+	return requestIsHttps(req) ? "; Secure" : "";
+}
+
+/** Session cookie: 30-day sliding lifetime, HttpOnly, SameSite=Lax, Secure on HTTPS. */
+export function sessionCookieHeader(sessionId: string, req?: Request): string {
+	return `${SESSION_COOKIE}=${encodeURIComponent(sessionId)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_MAX_AGE_SEC}${cookieSecure(req)}`;
+}
+
+export function clearedSessionCookieHeader(req?: Request): string {
+	return `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${cookieSecure(req)}`;
+}
+
+function storedPinMatches(profile: Profile, pin: unknown): boolean {
+	if (typeof pin !== "string") return false;
+	if (profile.pinHash) return verifyPinHash(pin, profile.pinHash);
+	return Boolean(profile.pin && profile.pin === pin);
+}
+
+function writeHashedPin(profile: Profile, pin: string): void {
+	profile.pinHash = hashPin(pin);
+	delete profile.pin;
+}
+
+/** Hash leftover plaintext PINs. Idempotent. Returns how many profiles changed. */
+export function migratePlaintextPins(options: { dryRun?: boolean } = {}): { hashed: number; alreadyHashed: number; unchanged: number } {
+	const raw = readRawProfiles();
+	const current = readProfiles();
+	const byId = new Map(current.map((profile) => [profile.id, profile]));
+	let hashed = 0;
+	let alreadyHashed = 0;
+	let unchanged = 0;
+	const next: Profile[] = [];
+	for (const row of raw) {
+		const id = typeof row.id === "string" ? row.id : "";
+		const profile = byId.get(id);
+		if (!profile) continue;
+		const leftover = isValidPin(row.pin) ? row.pin : null;
+		if (profile.pinHash && !leftover) {
+			alreadyHashed += 1;
+			next.push(profile);
+			continue;
+		}
+		if (leftover) {
+			hashed += 1;
+			if (options.dryRun) {
+				next.push(profile);
+				continue;
+			}
+			const copy = { ...profile };
+			writeHashedPin(copy, leftover);
+			next.push(copy);
+			continue;
+		}
+		unchanged += 1;
+		next.push(profile);
+	}
+	if (!options.dryRun && hashed > 0) writeProfiles(next);
+	return { hashed, alreadyHashed, unchanged };
+}
+
+export function verifyAndUpgradePin(profile: Profile, pin: unknown, ip: string | null): boolean {
+	if (!profileHasPin(profile)) return true;
+	if (pinAttemptBlocked(profile.id, ip)) return false;
+	if (!storedPinMatches(profile, pin)) {
+		recordPinFailure(profile.id, ip);
+		return false;
+	}
+	if (typeof pin === "string" && (profile.pin || !profile.pinHash)) {
+		const profiles = readProfiles();
+		writeProfiles(profiles.map((item) => {
+			if (item.id !== profile.id) return item;
+			const copy = { ...item };
+			writeHashedPin(copy, pin);
+			return copy;
+		}));
+	}
+	clearPinFailures(profile.id, ip);
+	return true;
 }
 
 /** Unclaimed install that already holds learner records at the root. */
@@ -234,7 +336,7 @@ export function createProfile(req: Request | undefined, input: ProfileInput, own
 		color,
 		role: first ? "admin" : "member",
 		ownerId,
-		...(pin ? { pin } : {}),
+		...(typeof pin === "string" ? { pinHash: hashPin(pin) } : {}),
 		...(sharedCustomer ? { stripeCustomerId: sharedCustomer } : {}),
 		createdAt: new Date().toISOString(),
 	};
@@ -257,8 +359,11 @@ export function updateProfile(req: Request | undefined, id: string, input: Profi
 	if (input.name !== undefined) next.name = parseName(input.name, profiles.filter((p) => p.id !== id));
 	if (input.color !== undefined) next.color = parseColor(input.color);
 	const pin = parsePin(input.pin);
-	if (pin === null) delete next.pin;
-	else if (pin !== undefined) next.pin = pin;
+	const pinChanged = pin !== undefined;
+	if (pin === null) {
+		delete next.pin;
+		delete next.pinHash;
+	} else if (pin !== undefined) writeHashedPin(next, pin);
 	if (input.language !== undefined && !isAppLanguage(input.language)) throw new UsersError(400, "Pick a language.");
 	if (input.stripeCustomerId !== undefined) {
 		if (caller.role !== "admin") throw new UsersError(403, "Only the admin can set Stripe billing.");
@@ -267,6 +372,7 @@ export function updateProfile(req: Request | undefined, id: string, input: Profi
 		else throw new UsersError(400, "Stripe customer ids look like cus_…");
 	}
 	writeProfiles(profiles.map((p) => (p.id === id ? next : p)));
+	if (pinChanged) deleteSessionsOf(id);
 	if (input.language !== undefined) writeLanguage(id, input.language);
 	return publicWithLanguage(next);
 }
@@ -286,12 +392,14 @@ export function deleteProfile(req: Request | undefined, id: string): void {
 }
 
 /** Open a profile that belongs to this Payload user. A missing PIN is not enough for a different user. */
-export function unlockProfile(id: unknown, pin: unknown, ownerId: string): string {
+export function unlockProfile(id: unknown, pin: unknown, ownerId: string, req?: Request): string {
 	if (!isOwnerId(ownerId)) throw new UsersError(401, "Sign in first.");
 	const profile = readProfiles().find((p) => p.id === id);
 	if (!profile) throw new UsersError(404, "No such profile.");
 	if (profile.ownerId !== ownerId) throw new UsersError(403, "That profile belongs to another account.");
-	if (profile.pin && profile.pin !== pin) throw new UsersError(401, "Wrong PIN.");
+	if (profileHasPin(profile) && !verifyAndUpgradePin(profile, pin, requestClientIp(req))) {
+		throw new UsersError(401, PIN_UNLOCK_FAILED);
+	}
 	return createSession(profile.id);
 }
 
@@ -327,6 +435,13 @@ export function withUser<A extends unknown[]>(
 		const req = args[0] instanceof Request ? args[0] : undefined;
 		const profile = await requestBoundProfile(req);
 		if (!profile) return Response.json({ error: "Choose a profile first." }, { status: 401 });
-		return runAsUser(profile.id, () => handler(...args));
+		const response = await runAsUser(profile.id, () => handler(...args));
+		const sessionId = requestSessionId(req);
+		if (sessionId && !response.headers.has("Set-Cookie")) {
+			const headers = new Headers(response.headers);
+			headers.append("Set-Cookie", sessionCookieHeader(sessionId, req));
+			return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+		}
+		return response;
 	};
 }

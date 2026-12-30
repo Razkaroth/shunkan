@@ -34,6 +34,7 @@ export const INSTALL = {
 	users: path.join(DATA_ROOT, "users.json"),
 	host: path.join(DATA_ROOT, "host.json"),
 	sessions: path.join(DATA_ROOT, "sessions.json"),
+	pinAttempts: path.join(DATA_ROOT, "pin-attempts.json"),
 	trial: path.join(DATA_ROOT, "trial.json"),
 	userDirs: path.join(DATA_ROOT, "users"),
 } as const;

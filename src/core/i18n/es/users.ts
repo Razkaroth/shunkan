@@ -7,7 +7,7 @@ export const users: Record<keyof typeof en, string> = {
 	"users.select.welcome": "Te damos la bienvenida",
 	"users.select.claimNote": "Crea el primer perfil. Será el administrador.",
 	"users.select.claimNoteData": "Tus sesiones, tu grafo de conocimiento y tus ajustes actuales pasan a este perfil.",
-	"users.select.wrongPin": "PIN incorrecto para {name}.",
+	"users.select.wrongPin": "No se pudo abrir ese perfil.",
 	"users.select.language": "Idioma",
 	"users.error.generic": "Algo salió mal ({status}).",
 

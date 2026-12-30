@@ -4,8 +4,7 @@
  * itself lives in src/store/users.ts; the session/route seam in
  * src/server/users.ts.
  *
- * Local profiles only: the PIN gates opening a profile in the app, it is
- * not authentication and the files are not encrypted.
+ * The PIN gates opening a profile in the app. Stored PINs are hashed.
  */
 
 import type { AppLanguage } from "./i18n.ts";
@@ -27,13 +26,15 @@ export const PROFILE_GRADIENTS: Record<ProfileColor, readonly [string, string]> 
 
 export type ProfileRole = "admin" | "member";
 
-/** One stored profile (users.json). `pin` is plaintext; absent = no PIN. */
+/** One stored profile (users.json). `pinHash` is the stored PIN. `pin` is
+ *  leftover plaintext, kept only until migration or the next successful unlock. */
 export interface Profile {
 	id: string;
 	name: string;
 	color: ProfileColor;
 	role: ProfileRole;
 	pin?: string;
+	pinHash?: string;
 	/** Stripe customer (`cus_…`) billed for this profile's gateway token usage. Absent means the request is not metered. */
 	stripeCustomerId?: string;
 	/** Payload user id of the account that owns this profile. Absent until an operator or signup attaches one. */
@@ -88,7 +89,7 @@ export function publicProfile(profile: Profile): PublicProfile {
 		name: profile.name,
 		color: profile.color,
 		role: profile.role,
-		hasPin: !!profile.pin,
+		hasPin: profileHasPin(profile),
 		...(profile.trial ? { trial: true } : {}),
 	};
 }
@@ -110,6 +111,11 @@ export function profileNameProblem(name: string, others: readonly { name: string
 /** PINs are 4–8 digits. */
 export function isValidPin(value: unknown): value is string {
 	return typeof value === "string" && /^\d{4,8}$/.test(value);
+}
+
+/** True when a stored hash or leftover plaintext PIN is present. */
+export function profileHasPin(profile: { pin?: string; pinHash?: string }): boolean {
+	return Boolean(profile.pinHash) || isValidPin(profile.pin);
 }
 
 /** Stripe customer ids the AI Gateway meter events accept. */

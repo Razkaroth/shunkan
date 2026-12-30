@@ -119,6 +119,11 @@ describe("multi-user profiles", () => {
 		assert.equal(profile.role, "member");
 		assert.equal(profile.hasPin, true);
 		assert.ok(!("pin" in profile), "the public shape never carries the PIN");
+		assert.ok(!("pinHash" in profile), "the public shape never carries the PIN hash");
+		const storedPin = JSON.parse(fs.readFileSync(config.INSTALL.users, "utf8")) as { profiles: { id: string; pin?: string; pinHash?: string }[] };
+		const storedMember = storedPin.profiles.find((row) => row.id === profile.id);
+		assert.equal(storedMember?.pin, undefined, "plaintext PIN is not stored");
+		assert.ok(storedMember?.pinHash, "the PIN is stored hashed");
 		assert.ok(fs.existsSync(config.userDataDir(profile.id)));
 		memberId = profile.id;
 
@@ -138,9 +143,13 @@ describe("multi-user profiles", () => {
 		refusal(() => users.updateProfile(reqAs(null), memberId, { name: "Anon" }), 401);
 
 		assert.equal(users.updateProfile(reqAs(adminSession), memberId, { pin: null }).hasPin, false);
+		assert.equal(users.sessionProfileId(memberSession), null, "clearing the PIN ends existing sessions");
 		refusal(() => users.unlockProfile(memberId, undefined, OTHER), 403);
-		assert.equal(users.unlockProfile(memberId, "anything", OWNER).length > 0, true, "no PIN still requires this account");
+		memberSession = users.unlockProfile(memberId, "anything", OWNER);
+		assert.equal(memberSession.length > 0, true, "no PIN still requires this account");
 		assert.equal(users.updateProfile(reqAs(memberSession), memberId, { pin: "5678" }).hasPin, true);
+		assert.equal(users.sessionProfileId(memberSession), null, "changing the PIN ends existing sessions");
+		memberSession = users.unlockProfile(memberId, "5678", OWNER);
 	});
 
 	it("restricted sign-ups: only the admin toggles it; it hides self sign-up but not admin adds", () => {

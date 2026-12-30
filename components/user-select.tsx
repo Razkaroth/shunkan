@@ -47,7 +47,7 @@ export function UserSelect({ snapshot, trialOpen = false }: { snapshot: UsersSna
 			body: JSON.stringify({ id: profile.id, ...(pin !== undefined ? { pin } : {}) }),
 		});
 		if (res.ok) return enterApp();
-		setNotice(res.status === 401 ? t("users.select.wrongPin", { name: profile.name }) : await errorOf(res, t));
+		setNotice(res.status === 401 ? t("users.select.wrongPin") : await errorOf(res, t));
 		setMode({ kind: "pick" });
 	};
 
