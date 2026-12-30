@@ -82,6 +82,7 @@ const nextConfig: NextConfig = {
 			// The install includes only the current platform's binary, so this glob
 			// resolves to exactly one Skia binary per build.
 			"node_modules/@napi-rs/canvas-*/**/*",
+			"node_modules/@node-rs/argon2-*/**/*",
 			// Hosted persistence runs in an unbundled worker thread. Next does
 			// not trace that entrypoint, and mongodb is nested under mongoose
 			// rather than hoisted, so the driver must be copied explicitly.
@@ -122,6 +123,7 @@ const nextConfig: NextConfig = {
 		"@napi-rs/canvas", // native binding — bundling breaks the .node require
 		"@silvia-odwyer/photon-node", // CJS loads its adjacent WASM from disk
 		"@resvg/resvg-js", // native binding — same
+		"@node-rs/argon2", // native PIN hash — bundling breaks the .node require
 	],
 };
 

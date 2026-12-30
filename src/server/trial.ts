@@ -22,10 +22,13 @@ import {
 	isProfileColor,
 	isValidPin,
 	normalizeProfileName,
+	profileHasPin,
 	profileNameProblem,
 	type Profile,
 	type ProfileColor,
 } from "../core/users.ts";
+import { hashPin } from "./pin-hash.ts";
+import { PIN_UNLOCK_FAILED } from "../store/pin-attempts.ts";
 import { chatStore } from "../store/chats.ts";
 import { writeSettings } from "../store/settings.ts";
 import { readTrialRecord, writeTrialRecord } from "../store/trial.ts";
@@ -36,7 +39,7 @@ import {
 	writeProfiles,
 } from "../store/users.ts";
 import { subscriptionRequestOrigin } from "./web-subscription-http.ts";
-import { hasUnclaimedData, requestProfile, UsersError } from "./users.ts";
+import { hasUnclaimedData, requestClientIp, requestProfile, UsersError, verifyAndUpgradePin } from "./users.ts";
 
 export class TrialError extends Error {
 	constructor(
@@ -177,7 +180,7 @@ export function redeemTrialCode(
 		color,
 		role: "member",
 		trial: true,
-		...(pin ? { pin } : {}),
+		...(pin ? { pinHash: hashPin(pin) } : {}),
 		createdAt: new Date().toISOString(),
 	};
 	fs.mkdirSync(userDataDir(profile.id), { recursive: true });
@@ -356,13 +359,15 @@ function linkTrialAccount(accountId: string): { accountId: string } {
 }
 
 /** The one unsigned trial profile can be opened before its signup attaches an owner. */
-export function unlockUnsignedTrial(id: unknown, pin: unknown): string {
+export function unlockUnsignedTrial(id: unknown, pin: unknown, req?: Request): string {
 	const record = readTrialRecord();
 	const profile = readProfiles().find((item) => item.id === id);
 	if (!profile || !profile.trial || profile.ownerId || record.signedUpAt || record.profileId !== profile.id) {
 		throw new TrialError(401, "Sign in first.");
 	}
-	if (profile.pin && profile.pin !== pin) throw new TrialError(401, "Wrong PIN.");
+	if (profileHasPin(profile) && !verifyAndUpgradePin(profile, pin, requestClientIp(req))) {
+		throw new TrialError(401, PIN_UNLOCK_FAILED);
+	}
 	return createSession(profile.id);
 }
 

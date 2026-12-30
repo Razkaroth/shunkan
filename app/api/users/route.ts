@@ -19,7 +19,7 @@ export async function POST(req: Request) {
 	try {
 		assertOwnAccount(body.ownerId, accountId);
 		const { profile, sessionId } = createProfile(req, body, accountId);
-		const headers = sessionId ? { "Set-Cookie": sessionCookieHeader(sessionId) } : undefined;
+		const headers = sessionId ? { "Set-Cookie": sessionCookieHeader(sessionId, req) } : undefined;
 		return Response.json({ profile, signedIn: sessionId !== null }, { status: 201, headers });
 	} catch (err) {
 		return usersErrorResponse(err);

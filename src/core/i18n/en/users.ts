@@ -6,7 +6,7 @@ export const users = {
 	"users.select.welcome": "Welcome",
 	"users.select.claimNote": "Create the first profile. It will be the admin.",
 	"users.select.claimNoteData": "Your existing sessions, knowledge graph, and settings move into it.",
-	"users.select.wrongPin": "Wrong PIN for {name}.",
+	"users.select.wrongPin": "Could not open that profile.",
 	"users.select.language": "Language",
 	"users.error.generic": "Something went wrong ({status}).",
 

@@ -89,6 +89,11 @@ describe("learner records in Mongo", { skip: mongo ? false : "MongoDB is not lis
 			{ id: "usr_dbtest01", name: "Ada", color: "violet", role: "admin", createdAt: "2026-11-03T00:00:00.000Z" },
 		]);
 		assert.equal(registryExists(), true);
+		writeProfiles([
+			{ id: "usr_dbtest01", name: "Ada Lovelace", color: "violet", role: "admin", createdAt: "2026-11-03T00:00:00.000Z" },
+		]);
+		const { readProfiles } = await import("../src/store/users.ts");
+		assert.equal(readProfiles()[0]?.name, "Ada Lovelace");
 
 		const credentials = path.join(directory, "chatgpt-credentials.json");
 		writeFileSync(credentials, "{\"version\":1}\n");

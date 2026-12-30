@@ -105,7 +105,13 @@ async function run(op, args) {
 	}
 	if (op === "move") {
 		const exact = await records.findOne({ path: args.from }, { projection: { _id: 1 } });
-		if (exact) await records.updateOne({ _id: exact._id }, { $set: { path: args.to, updatedAt: new Date() } });
+		if (exact && args.from !== args.to) {
+			// POSIX rename replaces the destination. Hosted PIN, session, and
+			// attempt files rewrite through tmp+rename, so the second write
+			// must land on the existing path.
+			await records.deleteOne({ path: args.to });
+			await records.updateOne({ _id: exact._id }, { $set: { path: args.to, updatedAt: new Date() } });
+		}
 		const prefix = childPrefix(args.from);
 		const docs = await records.find(prefixBounds(prefix), { projection: { path: 1 } }).toArray();
 		const dest = args.to.endsWith("/") ? args.to.slice(0, -1) : args.to;
