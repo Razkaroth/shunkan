@@ -16,9 +16,9 @@ pnpm run build         # production Next build
 pnpm start             # serve the production build with Next
 ```
 
-The local stack (Mongo, Silo, PM2) is direnv-owned. After `direnv allow`, `dev start` starts Mongo, Silo, and the Next app. `dev stop` stops that worktree's processes. `dev logs` tails the app. Ports sit on the worktree offset from the bases in `.envrc` (app 3300, Mongo 27317, Silo 9300).
+The local stack (Mongo, Silo, PM2) is direnv-owned. On a fresh checkout, create `.secrets.env` or `secrets.env` in this directory or a parent directory first: `.envrc` exits when neither file is found. After `direnv allow`, `dev start` starts Mongo, Silo, and the Next app. `dev stop` stops that worktree's processes. `dev logs` tails the app. Ports sit on the worktree offset from the bases in `.envrc` (app 3300, Mongo 27317, Silo 9300).
 
-Payload, Mongo, and the public URL are required to boot: `PAYLOAD_SECRET`, `MONGODB_URI`, and `NEXT_PUBLIC_URL`. `pnpm run seed` creates the Payload super-admin when `SEED_SUPERADMIN_EMAIL` and `SEED_SUPERADMIN_PASSWORD` are set.
+Payload, Mongo, and the public URL are required to boot: `PAYLOAD_SECRET`, `MONGODB_URI`, and `NEXT_PUBLIC_URL`. `pnpm run seed` creates the Payload super-admin when `SEED_SUPERADMIN_EMAIL` and `SEED_SUPERADMIN_PASSWORD` are exported in the process environment. That command runs `tsx` directly and does not load `.env.local`.
 
 No gateway key is required just to start the UI. Model calls are provisioned through the Vercel AI SDK and [AI Gateway](https://vercel.com/docs/ai-gateway). Set `AI_GATEWAY_API_KEY` for local and non-Vercel hosts; a Vercel deployment can use OIDC instead. Choose strong, cheap, and vision slots from gateway model ids (`creator/model`). There are no factory model choices. Per-provider API keys, the custom OpenAI-compatible endpoint, and ChatGPT/Codex or other subscription logins do not authenticate these calls. Existing sessions keep their explicit conversation model; background roles use their own settings resolution.
 
@@ -91,8 +91,8 @@ The product admin screen reads each owned family's status, remaining credit, and
 Dashboard setup that this repo cannot create for you:
 
 1. Keep the meter event name `token-billing-tokens` with dimensions `model` and `token_type`. Do not create a second meter.
-2. Create a licensed recurring monthly price that matches the Payload `pricing` global, and set `STRIPE_BASIC_PRICE_ID`. Checkout waits while that global is empty.
-3. Create a metered price on that same meter and set `STRIPE_TOKEN_PRICE_ID`. Credit grants apply only to this price.
+2. Create a licensed recurring monthly price in MXN that matches the Payload `pricing` global, and set `STRIPE_BASIC_PRICE_ID`. Checkout waits while that global is empty. A paid invoice whose currency is not MXN creates no monthly grant.
+3. Create a metered price in MXN on that same meter and set `STRIPE_TOKEN_PRICE_ID`. Credit grants apply only to this price.
 4. Create a restricted key that can write customers, Checkout Sessions, subscriptions, subscription items, credit grants, invoices, and Customer Portal sessions, and can read credit balance summaries. Set it as `STRIPE_BILLING_RESTRICTED_KEY`. Leave `STRIPE_RESTRICTED_ACCESS_KEY` as the meter-events-only key the gateway sends.
 5. Add the webhook endpoint `https://<host>/api/billing/webhook` for the three events above and set `STRIPE_WEBHOOK_SECRET`.
 
@@ -100,7 +100,7 @@ Dashboard setup that this repo cannot create for you:
 
 Learner file tools (`ls`, `find`, `grep`, `read`) stay inside the active profile. A missing path, a relative path, and `~` resolve inside that profile's learner-records prefix. They do not use the server home. An absolute path outside the prefix is refused. A symlink whose target leaves the folder is refused. Canonical paths are checked before I/O. The tools stay read-only.
 
-Drawing-pad bytes land on the private Payload collection `learner-images` with `profileId` and a unique filename per upload. The image renders for that profile only. Sending waits until the upload finishes. Payload access on the collection is admin-only. The product route serves the bytes. There is no public URL.
+Drawing-pad uploads write metadata to the private Payload collection `learner-images` with `profileId` and a unique filename. The bytes themselves live under `LH_DATA_DIR/learner-images` (default `data/learner-images`) on the server filesystem. The product route reads that file for the owning profile only. Sending waits until the upload finishes. Payload access on the collection is admin-only. There is no public URL. Those image files must persist with the install; a Mongo-only backup does not restore them.
 
 ### Plugins
 
