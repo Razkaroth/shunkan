@@ -16,6 +16,7 @@ const users = await import("../src/server/users.ts");
 const { hashPin, verifyPinHash, pinHashingAvailable } = await import("../src/server/pin-hash.ts");
 const { SESSION_MAX_AGE_SEC } = await import("../src/store/users.ts");
 const { PIN_ATTEMPT_LIMIT, PIN_UNLOCK_FAILED } = await import("../src/store/pin-attempts.ts");
+const { productionWriteAllowed } = await import("../scripts/hash-profile-pins.ts");
 
 after(() => fs.rmSync(ROOT, { recursive: true, force: true }));
 
@@ -78,6 +79,29 @@ describe("PIN hashing and session hardening", () => {
 		);
 	});
 
+	it("matches leftover plaintext PINs only when the digits are equal", () => {
+		const admin = users.usersSnapshot(undefined, OWNER).profiles[0]!;
+		const created = users.createProfile(
+			new Request("http://localhost/api/users", {
+				headers: { cookie: `${users.SESSION_COOKIE}=${users.unlockProfile(admin.id, undefined, OWNER)}` },
+			}),
+			{ name: "Di", color: "rose" },
+			OWNER,
+		);
+		const raw = JSON.parse(fs.readFileSync(config.INSTALL.users, "utf8")) as { profiles: Record<string, unknown>[] };
+		raw.profiles = raw.profiles.map((row) => (row.id === created.profile.id ? { ...row, pin: "1357", pinHash: undefined } : row));
+		fs.writeFileSync(config.INSTALL.users, `${JSON.stringify(raw, null, "\t")}\n`);
+		assert.throws(
+			() => users.unlockProfile(created.profile.id, "13570", OWNER),
+			(err: unknown) => err instanceof users.UsersError && err.status === 401,
+		);
+		users.unlockProfile(created.profile.id, "1357", OWNER);
+		const stored = JSON.parse(fs.readFileSync(config.INSTALL.users, "utf8")) as { profiles: { id: string; pin?: string; pinHash?: string }[] };
+		const row = stored.profiles.find((item) => item.id === created.profile.id);
+		assert.equal(row?.pin, undefined);
+		assert.ok(row?.pinHash);
+	});
+
 	it("hashes leftover plaintext on the next successful unlock", () => {
 		const admin = users.usersSnapshot(undefined, OWNER).profiles[0]!;
 		const created = users.createProfile(
@@ -120,5 +144,16 @@ describe("PIN hashing and session hardening", () => {
 		};
 		assert.equal(attempts.profiles[created.profile.id]?.lockouts, 1);
 		assert.ok(attempts.profiles[created.profile.id]?.lockedUntil);
+	});
+
+	it("refuses production unless --write and --allow-production are both set", () => {
+		const production = { NODE_ENV: "production" };
+		assert.equal(productionWriteAllowed([], production), false);
+		assert.equal(productionWriteAllowed(["--write"], production), false);
+		assert.equal(productionWriteAllowed(["--allow-production"], production), false);
+		assert.equal(productionWriteAllowed(["--write", "--allow-production"], production), true);
+		assert.equal(productionWriteAllowed(["--write"], { NODE_ENV: "test" }), true);
+		assert.equal(productionWriteAllowed(["--allow-production"], { VERCEL_ENV: "production" }), false);
+		assert.equal(productionWriteAllowed(["--write", "--allow-production"], { VERCEL_ENV: "production" }), true);
 	});
 });

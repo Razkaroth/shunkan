@@ -15,6 +15,7 @@
  * The PIN gates opening a profile through the app. Stored PINs are hashed.
  */
 
+import { timingSafeEqual } from "node:crypto";
 import * as fs from "../persistence/data-file.ts";
 import path from "node:path";
 import { INSTALL, LEARNER_ENTRIES, runAsUser, userDataDir } from "../../config.ts";
@@ -155,10 +156,16 @@ export function clearedSessionCookieHeader(req?: Request): string {
 	return `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${cookieSecure(req)}`;
 }
 
+function leftoverPinMatches(stored: string, pin: string): boolean {
+	const actual = Buffer.from(pin);
+	const expected = Buffer.from(stored);
+	return actual.length === expected.length && timingSafeEqual(actual, expected);
+}
+
 function storedPinMatches(profile: Profile, pin: unknown): boolean {
 	if (typeof pin !== "string") return false;
 	if (profile.pinHash) return verifyPinHash(pin, profile.pinHash);
-	return Boolean(profile.pin && profile.pin === pin);
+	return Boolean(profile.pin && leftoverPinMatches(profile.pin, pin));
 }
 
 function writeHashedPin(profile: Profile, pin: string): void {
