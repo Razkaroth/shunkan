@@ -34,6 +34,8 @@ const schema = z.object({
 	STRIPE_BASIC_PRICE_ID: z.string().min(1).optional(),
 	/** Metered price on the existing meter `token-billing-tokens`, currency MXN. */
 	STRIPE_TOKEN_PRICE_ID: z.string().min(1).optional(),
+	/** `off` skips the missing-key spend check on a non-commercial install. Vercel ignores this. */
+	SHUNKAN_BILLING_MODE: z.string().min(1).optional(),
 });
 
 export type AppEnv = z.infer<typeof schema>;
@@ -65,5 +67,6 @@ export function readEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
 		STRIPE_WEBHOOK_SECRET: source.STRIPE_WEBHOOK_SECRET,
 		STRIPE_BASIC_PRICE_ID: source.STRIPE_BASIC_PRICE_ID,
 		STRIPE_TOKEN_PRICE_ID: source.STRIPE_TOKEN_PRICE_ID,
+		SHUNKAN_BILLING_MODE: source.SHUNKAN_BILLING_MODE,
 	});
 }
