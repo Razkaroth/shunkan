@@ -57,10 +57,17 @@ interface BillingRuntime {
 }
 
 let stripeClient: Stripe | undefined;
+let billingClientOverride: Stripe | undefined;
 const poolCache = new Map<string, { at: number; pools: CreditPools }>();
 
 export function clearCreditPoolCache(): void {
 	poolCache.clear();
+}
+
+/** Test seam. Production leaves this unset and constructs the restricted-key client. */
+export function configureBillingClient(client: Stripe | undefined): void {
+	billingClientOverride = client;
+	if (!client) stripeClient = undefined;
 }
 
 export function billingPrices(env: NodeJS.ProcessEnv = process.env): BillingPrices | null {
@@ -74,6 +81,7 @@ function billingRuntime(): BillingRuntime {
 	const key = process.env.STRIPE_BILLING_RESTRICTED_KEY?.trim();
 	const prices = billingPrices();
 	if (!key || !prices) throw new BillingError(503, "Billing is not configured.");
+	if (billingClientOverride) return { stripe: billingClientOverride, prices };
 	if (!stripeClient) stripeClient = new Stripe(key);
 	return { stripe: stripeClient, prices };
 }
@@ -337,7 +345,39 @@ async function fulfill(event: Stripe.Event): Promise<void> {
 	}
 	if (event.type === "checkout.session.completed" || event.type === "checkout.session.async_payment_succeeded") {
 		await fulfillCheckout(event.data.object);
+		return;
 	}
+	if (event.type === "invoice.payment_failed") {
+		await refreshFamilyBilling(stripeCustomerId(event.data.object.customer));
+		return;
+	}
+	if (
+		event.type === "customer.subscription.created"
+		|| event.type === "customer.subscription.updated"
+		|| event.type === "customer.subscription.deleted"
+	) {
+		await refreshFamilyBilling(stripeCustomerId(event.data.object.customer));
+	}
+}
+
+/**
+ * Re-read live Stripe after a payment failure or subscription change so the
+ * admin view and the credit cache do not wait for the next model call.
+ * The spend gate and the admin report still read Stripe themselves.
+ */
+async function refreshFamilyBilling(customerId: string | null): Promise<void> {
+	if (!customerId) return;
+	clearCreditPoolCache();
+	await familySubscriptionStatus(customerId);
+	await lastFailedFamilyPayment(customerId);
+}
+
+function stripeCustomerId(
+	customer: string | Stripe.Customer | Stripe.DeletedCustomer | null | undefined,
+): string | null {
+	if (typeof customer === "string" && customer) return customer;
+	if (customer && typeof customer === "object" && typeof customer.id === "string" && customer.id) return customer.id;
+	return null;
 }
 
 async function grantMonthlyAllotment(invoice: Stripe.Invoice): Promise<void> {
