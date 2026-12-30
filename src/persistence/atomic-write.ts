@@ -34,7 +34,10 @@ export function writeFileAtomicSync(
 		} finally {
 			fs.closeSync(fd);
 		}
-		if (renameRetryingSync(tmp, file, options?.allowInPlaceFallback ?? false)) return;
+		if (renameRetryingSync(tmp, file, options?.allowInPlaceFallback ?? false)) {
+			syncParentDirectory(file);
+			return;
+		}
 		target = fs.openSync(file, "w");
 	} catch (error) {
 		removeTemp(tmp);
@@ -91,6 +94,32 @@ function isSharingViolation(error: unknown, file: string): boolean {
 	}
 	if (!stat) return true;
 	return stat.isFile() && (stat.mode & 0o200) !== 0;
+}
+
+const IGNORED_DIRECTORY_SYNC_CODES = new Set(["EISDIR", "EPERM", "EINVAL", "ENOTSUP", "EBADF"]);
+
+/** Persist the renamed directory entry. File fsync alone does not.
+ *  Best-effort: the rename already succeeded, so a platform that cannot
+ *  open or fsync a directory must not turn that write into a failure. */
+function syncParentDirectory(file: string): void {
+	if (process.platform === "win32") return;
+	let fd: number | undefined;
+	try {
+		fd = fs.openSync(path.dirname(file), "r");
+		fs.fsyncSync(fd);
+	} catch (error) {
+		const code = (error as NodeJS.ErrnoException).code;
+		if (!code || !IGNORED_DIRECTORY_SYNC_CODES.has(code)) throw error;
+	} finally {
+		if (fd !== undefined) {
+			try {
+				fs.closeSync(fd);
+			} catch (error) {
+				const code = (error as NodeJS.ErrnoException).code;
+				if (!code || !IGNORED_DIRECTORY_SYNC_CODES.has(code)) throw error;
+			}
+		}
+	}
 }
 
 function removeTemp(tmp: string): void {
