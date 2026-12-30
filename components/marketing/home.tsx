@@ -219,6 +219,12 @@ export function MarketingHome() {
 				>
 					{SHUNKAN_SOURCE}
 				</a>
+				<nav aria-label="Legal pages" className="mt-10 flex flex-wrap gap-x-6 gap-y-2 font-mono text-sm tracking-[0.08em]">
+					<a href="/privacy" className="text-[#f4f1ea] underline decoration-[#434343] underline-offset-4 hover:decoration-[#f4f1ea]">Privacy</a>
+					<a href="/terms" className="text-[#f4f1ea] underline decoration-[#434343] underline-offset-4 hover:decoration-[#f4f1ea]">Terms</a>
+					<a href="/refund" className="text-[#f4f1ea] underline decoration-[#434343] underline-offset-4 hover:decoration-[#f4f1ea]">Refund and cancellation</a>
+					<a href="/source" className="text-[#f4f1ea] underline decoration-[#434343] underline-offset-4 hover:decoration-[#f4f1ea]">Source offer</a>
+				</nav>
 			</footer>
 		</div>
 	);
