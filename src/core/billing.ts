@@ -122,8 +122,8 @@ export type SpendDecision =
 
 export class SpendBlockedError extends Error {
 	readonly source = "blocked" as const;
-	constructor() {
-		super("Monthly tokens and recharge credits are used up. Recharge to continue.");
+	constructor(message = "Monthly tokens and recharge credits are used up. Recharge to continue.") {
+		super(message);
 		this.name = "SpendBlockedError";
 	}
 }
