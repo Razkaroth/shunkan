@@ -112,6 +112,19 @@ function upload(files: { name: string; bytes: Uint8Array<ArrayBuffer> | string }
 	return new Request("http://localhost/api/graph/import", { method: "POST", body: form });
 }
 
+it("refuses a non-PDF whose NUL byte sits after the first 8 KiB", async () => {
+	let calls = 0;
+	extraction.importNotes = async () => { calls++; return { nodes: 0, chains: 0 }; };
+	const bytes = new Uint8Array(8193);
+	bytes.fill(0x61);
+	bytes[8192] = 0;
+	const response = await POST(upload([{ name: "notes.txt", bytes }]));
+	const { results } = await response.json();
+	assert.equal(results[0].ok, false);
+	assert.equal(results[0].error, "This file isn't plain text.");
+	assert.equal(calls, 0);
+});
+
 it("a PDF reaches the pipeline as page-marked Markdown and reports skipped image-only pages", async () => {
 	const received: string[] = [];
 	extraction.importNotes = async ({ text }) => { received.push(text); return { nodes: 1, chains: 0 }; };
