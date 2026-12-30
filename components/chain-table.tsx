@@ -297,7 +297,7 @@ export function ChainTableBody({
 		return chainsForSelection(selectedNodes, storedChains);
 	}, [selection, byId, storedChains]);
 
-	const fullySelectedFolders = directory ? new Set([...selectedFolders].filter((id) => folderEntryCheck(directory, id, { sources: selectedSources, folders: selectedFolders }).checked)) : selectedFolders;
+	const fullySelectedFolders = viewDirectory ? new Set([...selectedFolders].filter((id) => folderEntryCheck(viewDirectory, id, { sources: selectedSources, folders: selectedFolders }).checked)) : selectedFolders;
 	const nameOf = (id: string) => byId.get(id)?.name ?? id;
 	const dateOf = (id: string) => byId.get(id)?.createdAt.slice(0, 10) ?? "";
 	const dirIcon = (col: ChainSortCol) =>
@@ -773,11 +773,12 @@ export function ChainTableOverlay({
 		mutationTail.current = operation;
 		return operation;
 	};
-	const selectedSources = new Set([...entrySelection.sources].filter((id) => directory?.sources.some((s) => s.id === id)));
-	const selectedFolders = new Set([...entrySelection.folders].filter((id) => directory?.organization.folders.some((f) => f.id === id)));
-	const fullySelectedFolders = new Set([...selectedFolders].filter((id) => directory && folderEntryCheck(directory, id, { sources: selectedSources, folders: selectedFolders }).checked));
+	const viewDirectory = directory && chainSourceDirectory(directory);
+	const selectedSources = new Set([...entrySelection.sources].filter((id) => viewDirectory?.sources.some((s) => s.id === id)));
+	const selectedFolders = new Set([...entrySelection.folders].filter((id) => viewDirectory?.organization.folders.some((f) => f.id === id)));
+	const fullySelectedFolders = new Set([...selectedFolders].filter((id) => viewDirectory && folderEntryCheck(viewDirectory, id, { sources: selectedSources, folders: selectedFolders }).checked));
 	const toggleEntries = (kind: "source" | "folder", id: string, checked: boolean) => {
-		if (directory) setEntrySelection((previous) => toggleSourceEntries(directory, previous, kind, id, checked));
+		if (viewDirectory) setEntrySelection((previous) => toggleSourceEntries(viewDirectory, previous, kind, id, checked));
 	};
 
 	// Controlled when the caller lifts the selection (the practice pick
@@ -863,8 +864,8 @@ export function ChainTableOverlay({
 					onToggleNodes={toggleNodes}
 					onClear={() => { if (selectMode) applySelection(new Set()); else setEntrySelection({ sources: new Set(), folders: new Set() }); }}
 					onDelete={() => setDeletion({
-						sources: directory?.sources.filter((s) => selectedSources.has(s.id)) ?? [],
-						folders: directory?.organization.folders.filter((f) => fullySelectedFolders.has(f.id)) ?? [],
+						sources: viewDirectory?.sources.filter((s) => selectedSources.has(s.id)) ?? [],
+						folders: viewDirectory?.organization.folders.filter((f) => fullySelectedFolders.has(f.id)) ?? [],
 					})}
 					onClose={onClose}
 					selectMode={selectMode}
