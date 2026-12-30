@@ -15,6 +15,9 @@ describe("isPublicAddress", () => {
 		assert.equal(isPublicAddress("::1"), false);
 		assert.equal(isPublicAddress("::ffff:127.0.0.1"), false);
 		assert.equal(isPublicAddress("::ffff:8.8.8.8"), true);
+		assert.equal(isPublicAddress("fec0::1"), false);
+		assert.equal(isPublicAddress("feff::1"), false);
+		assert.equal(isPublicAddress("fe7f:ffff:ffff:ffff:ffff:ffff:ffff:ffff"), true);
 		assert.equal(isPublicAddress("not-an-ip"), false);
 	});
 });
