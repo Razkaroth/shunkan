@@ -16,6 +16,8 @@ import {
 	type FailedPayment,
 	type FamilySubscription,
 	type GrantSnapshot,
+	basicLineFromInvoice,
+	invoiceLineNetCentavos,
 	invoiceLinePriceId,
 	lastFailedPayment,
 	meteredUsageCentavos,
@@ -27,6 +29,7 @@ import {
 	rechargeGrantForPayment,
 	resolveMonthlyGrant,
 } from "../core/billing.ts";
+import { collectCursorPages, StripeListError } from "./stripe-list.ts";
 import { isStripeCustomerId, type Profile } from "../core/users.ts";
 import { readProfiles, writeProfiles } from "../store/users.ts";
 import { readPlanTerms } from "./plan-terms.ts";
@@ -383,15 +386,18 @@ function stripeCustomerId(
 async function grantMonthlyAllotment(invoice: Stripe.Invoice): Promise<void> {
 	const { stripe, prices } = billingRuntime();
 	const lines = await allInvoiceLines(stripe, invoice);
-	const basic = lines
-		.map((line) => ({ priceId: invoiceLinePriceId(line), periodStart: line.period.start, periodEnd: line.period.end }))
-		.find((line) => line.priceId === prices.basicPriceId);
+	const basic = basicLineFromInvoice(lines.map((line) => ({
+		priceId: invoiceLinePriceId(line),
+		amountCentavos: invoiceLineNetCentavos(line),
+		periodStart: line.period.start,
+		periodEnd: line.period.end,
+	})), prices.basicPriceId);
 	const decision = resolveMonthlyGrant({
 		id: invoice.id ?? "",
 		currency: invoice.currency,
 		billingReason: invoice.billing_reason,
-		amountPaidCentavos: invoice.amount_paid,
-		hasBasicPrice: basic !== undefined,
+		basicLineAmountCentavos: basic?.amountCentavos ?? 0,
+		hasBasicPrice: basic !== null,
 		periodStart: basic?.periodStart ?? null,
 		periodEnd: basic?.periodEnd ?? null,
 	}, await readPlanTerms());
@@ -451,9 +457,39 @@ async function fulfillCheckout(session: Stripe.Checkout.Session): Promise<void> 
 	await ensureTokenPrice(stripe, customerId, prices.tokenPriceId, profileId);
 }
 
+async function stripePages<T extends { id?: string | null }>(
+	readPage: (startingAfter: string | undefined) => Promise<{ data: readonly T[]; has_more: boolean }>,
+	incompleteMessage: string,
+): Promise<T[]> {
+	try {
+		return await collectCursorPages(readPage, incompleteMessage);
+	} catch (err) {
+		if (err instanceof StripeListError) throw new BillingError(503, err.message);
+		throw err;
+	}
+}
+
 async function allInvoiceLines(stripe: Stripe, invoice: Stripe.Invoice): Promise<Stripe.InvoiceLineItem[]> {
-	if (!invoice.id || !invoice.lines.has_more) return invoice.lines.data;
-	return stripe.invoices.listLineItems(invoice.id, { limit: 100 }).autoPagingToArray({ limit: 100 });
+	if (!invoice.lines.has_more) return invoice.lines.data;
+	if (!invoice.id) throw new BillingError(503, "Stripe invoice lines were incomplete.");
+	return stripePages(
+		(startingAfter) => stripe.invoices.listLineItems(invoice.id, {
+			limit: 100,
+			...(startingAfter ? { starting_after: startingAfter } : {}),
+		}),
+		"Stripe invoice lines were incomplete.",
+	);
+}
+
+async function listCustomerGrants(stripe: Stripe, customerId: string): Promise<Stripe.Billing.CreditGrant[]> {
+	return stripePages(
+		(startingAfter) => stripe.billing.creditGrants.list({
+			customer: customerId,
+			limit: 100,
+			...(startingAfter ? { starting_after: startingAfter } : {}),
+		}),
+		"Stripe credit grant list was incomplete.",
+	);
 }
 
 async function grantAlreadyIssued(
@@ -462,19 +498,8 @@ async function grantAlreadyIssued(
 	key: "invoice" | "session",
 	value: string,
 ): Promise<boolean> {
-	let startingAfter: string | undefined;
-	for (let page = 0; page < 5; page++) {
-		const list = await stripe.billing.creditGrants.list({
-			customer: customerId,
-			limit: 100,
-			...(startingAfter ? { starting_after: startingAfter } : {}),
-		});
-		if (list.data.some((grant) => grant.metadata?.[key] === value)) return true;
-		if (!list.has_more) return false;
-		startingAfter = list.data[list.data.length - 1]?.id;
-		if (!startingAfter) return false;
-	}
-	return false;
+	const grants = await listCustomerGrants(stripe, customerId);
+	return grants.some((grant) => grant.metadata?.[key] === value);
 }
 
 async function ensureTokenPrice(
@@ -524,7 +549,8 @@ export async function remainingCreditPools(customerId: string, now = Date.now())
 	let unbilled = 0;
 	try {
 		const preview = await stripe.invoices.createPreview({ customer: customerId });
-		unbilled = meteredUsageCentavos(preview.lines.data.map((line) => ({
+		const lines = await allInvoiceLines(stripe, preview);
+		unbilled = meteredUsageCentavos(lines.map((line) => ({
 			priceId: invoiceLinePriceId(line),
 			subtotalCentavos: line.subtotal,
 		})), prices.tokenPriceId);
@@ -538,30 +564,19 @@ export async function remainingCreditPools(customerId: string, now = Date.now())
 
 async function listGrantSnapshots(stripe: Stripe, customerId: string): Promise<GrantSnapshot[]> {
 	const snapshots: GrantSnapshot[] = [];
-	let startingAfter: string | undefined;
-	for (let page = 0; page < 5; page++) {
-		const list = await stripe.billing.creditGrants.list({
+	for (const grant of await listCustomerGrants(stripe, customerId)) {
+		const kind = grantKind(grant);
+		if (!kind || grant.voided_at) continue;
+		const summary = await stripe.billing.creditBalanceSummaries.retrieve({
 			customer: customerId,
-			limit: 100,
-			...(startingAfter ? { starting_after: startingAfter } : {}),
+			filter: { type: "credit_grant", credit_grant: grant.id },
 		});
-		for (const grant of list.data) {
-			const kind = grantKind(grant);
-			if (!kind || grant.voided_at) continue;
-			const summary = await stripe.billing.creditBalanceSummaries.retrieve({
-				customer: customerId,
-				filter: { type: "credit_grant", credit_grant: grant.id },
-			});
-			snapshots.push({
-				kind,
-				availableCentavos: monetaryCentavos(summary),
-				expiresAt: grant.expires_at,
-				voided: false,
-			});
-		}
-		if (!list.has_more) break;
-		startingAfter = list.data[list.data.length - 1]?.id;
-		if (!startingAfter) break;
+		snapshots.push({
+			kind,
+			availableCentavos: monetaryCentavos(summary),
+			expiresAt: grant.expires_at,
+			voided: false,
+		});
 	}
 	return snapshots;
 }

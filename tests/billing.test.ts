@@ -8,6 +8,8 @@ import {
 	MONTHLY_GRANT_PRIORITY,
 	RECHARGE_GRANT_PRIORITY,
 	decideSpend,
+	basicLineFromInvoice,
+	invoiceLineNetCentavos,
 	invoiceLinePriceId,
 	meteredUsageCentavos,
 	monthlyAllotmentCentavos,
@@ -91,7 +93,7 @@ describe("pricing credit decision", () => {
 			id: "in_basic",
 			currency: "mxn",
 			billingReason: "subscription_cycle",
-			amountPaidCentavos: 9_000,
+			basicLineAmountCentavos: 8_000,
 			hasBasicPrice: true,
 			periodStart: NOW,
 			periodEnd: NOW + 2_592_000,
@@ -107,8 +109,45 @@ describe("pricing credit decision", () => {
 		assert.equal(decision.spec.idempotencyKey, "shunkan_monthly_in_basic");
 		assert.deepEqual(resolveMonthlyGrant({ ...invoice, hasBasicPrice: false }, CONFIGURED), { action: "ignore" });
 		assert.deepEqual(resolveMonthlyGrant(invoice, null), { action: "wait" });
-		assert.deepEqual(resolveMonthlyGrant({ ...invoice, amountPaidCentavos: 1_000 }, CONFIGURED), { action: "ignore" });
+		assert.deepEqual(resolveMonthlyGrant({ ...invoice, basicLineAmountCentavos: 1_000 }, CONFIGURED), { action: "ignore" });
 		assert.deepEqual(resolveMonthlyGrant(invoice, { monthlyPriceCentavos: 8_000, commissionPercent: 0 }), { action: "ignore" });
+	});
+
+	test("the monthly grant uses the Basic line amount, not a larger invoice-wide paid total", () => {
+		const discounted = {
+			id: "in_discounted",
+			currency: "mxn",
+			billingReason: "subscription_cycle",
+			basicLineAmountCentavos: 0,
+			hasBasicPrice: true,
+			periodStart: NOW,
+			periodEnd: NOW + 2_592_000,
+		};
+		assert.deepEqual(resolveMonthlyGrant(discounted, CONFIGURED), { action: "ignore" });
+		assert.equal(resolveMonthlyGrant({ ...discounted, basicLineAmountCentavos: 8_000 }, CONFIGURED).action, "grant");
+	});
+
+	test("the Basic line net amount is the line after its discounts", () => {
+		assert.equal(invoiceLineNetCentavos({ amount: 8_000, subtotal: 8_000, discount_amounts: [] }), 8_000);
+		assert.equal(invoiceLineNetCentavos({
+			amount: 8_000,
+			subtotal: 8_000,
+			discount_amounts: [{ amount: 8_000 }],
+		}), 0);
+		assert.equal(invoiceLineNetCentavos({
+			amount: 6_000,
+			subtotal: 8_000,
+			discount_amounts: [{ amount: 2_000 }],
+		}), 6_000);
+		assert.equal(invoiceLineNetCentavos({ amount: 0, subtotal: 8_000 }), 0);
+		const basic = basicLineFromInvoice([
+			{ priceId: "price_token", amountCentavos: 3_000, periodStart: NOW, periodEnd: NOW + 10 },
+			{ priceId: "price_basic", amountCentavos: 0, periodStart: NOW, periodEnd: NOW + 2_592_000 },
+		], "price_basic");
+		assert.deepEqual(basic, { amountCentavos: 0, periodStart: NOW, periodEnd: NOW + 2_592_000 });
+		assert.equal(basicLineFromInvoice([
+			{ priceId: "price_token", amountCentavos: 9_000, periodStart: NOW, periodEnd: NOW + 10 },
+		], "price_basic"), null);
 	});
 
 	test("a paid recharge grants the full amount and does not expire", () => {

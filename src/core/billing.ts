@@ -252,6 +252,71 @@ export function invoiceLinePriceId(line: {
 	return null;
 }
 
+function discountCentavos(amounts: readonly { amount?: number | null }[] | null | undefined): number {
+	let total = 0;
+	for (const entry of amounts ?? []) {
+		if (typeof entry.amount === "number" && Number.isFinite(entry.amount) && entry.amount > 0) {
+			total += Math.floor(entry.amount);
+		}
+	}
+	return total;
+}
+
+/**
+ * Net centavos of one invoice line after that line's discounts.
+ * Stripe `amount` is already net when it differs from `subtotal`.
+ * A missing amount is not a paid line.
+ */
+export function invoiceLineNetCentavos(line: {
+	amount?: number | null;
+	subtotal?: number | null;
+	discount_amounts?: readonly { amount?: number | null }[] | null;
+}): number {
+	const discounts = discountCentavos(line.discount_amounts);
+	if (typeof line.amount === "number" && Number.isFinite(line.amount)) {
+		const amount = Math.floor(line.amount);
+		if (typeof line.subtotal === "number" && Number.isFinite(line.subtotal) && discounts > 0 && amount === Math.floor(line.subtotal)) {
+			return Math.max(0, amount - discounts);
+		}
+		return Math.max(0, amount);
+	}
+	if (typeof line.subtotal === "number" && Number.isFinite(line.subtotal)) {
+		return Math.max(0, Math.floor(line.subtotal) - discounts);
+	}
+	return 0;
+}
+
+export interface InvoiceLineGrantView {
+	priceId: string | null;
+	amountCentavos: number;
+	periodStart: number | null;
+	periodEnd: number | null;
+}
+
+/** The Basic subscription line, if this invoice has one. Amounts on matching lines are summed. */
+export function basicLineFromInvoice(
+	lines: readonly InvoiceLineGrantView[],
+	basicPriceId: string,
+): { amountCentavos: number; periodStart: number | null; periodEnd: number | null } | null {
+	let found = false;
+	let amountCentavos = 0;
+	let periodStart: number | null = null;
+	let periodEnd: number | null = null;
+	for (const line of lines) {
+		if (line.priceId !== basicPriceId) continue;
+		if (!found) {
+			periodStart = line.periodStart;
+			periodEnd = line.periodEnd;
+			found = true;
+		}
+		if (Number.isFinite(line.amountCentavos) && line.amountCentavos > 0) {
+			amountCentavos += Math.floor(line.amountCentavos);
+		}
+	}
+	if (!found) return null;
+	return { amountCentavos, periodStart, periodEnd };
+}
+
 export function meteredUsageCentavos(
 	lines: readonly { priceId: string | null; subtotalCentavos: number }[],
 	tokenPriceId: string,
@@ -289,14 +354,15 @@ export type MonthlyGrantDecision =
 /**
  * Commission share of a paid Basic invoice, scoped later to the token price
  * only. Usage invoices that do not contain the Basic price grant nothing,
- * so a recharge subscription cannot mint a monthly allotment. A qualifying
- * invoice with no plan terms waits: this does not invent a grant.
+ * so a recharge subscription cannot mint a monthly allotment. The grant
+ * requires the Basic line amount, not the invoice-wide amount paid.
+ * A qualifying invoice with no plan terms waits: this does not invent a grant.
  */
 export function resolveMonthlyGrant(invoice: {
 	id: string;
 	currency: string | null;
 	billingReason: string | null;
-	amountPaidCentavos: number;
+	basicLineAmountCentavos: number;
 	hasBasicPrice: boolean;
 	periodStart: number | null;
 	periodEnd: number | null;
@@ -306,7 +372,7 @@ export function resolveMonthlyGrant(invoice: {
 	if (invoice.billingReason !== "subscription_create" && invoice.billingReason !== "subscription_cycle") return { action: "ignore" };
 	if (!invoice.id || invoice.periodEnd === null) return { action: "ignore" };
 	if (!terms) return { action: "wait" };
-	if (invoice.amountPaidCentavos < terms.monthlyPriceCentavos) return { action: "ignore" };
+	if (invoice.basicLineAmountCentavos < terms.monthlyPriceCentavos) return { action: "ignore" };
 	const allotment = monthlyAllotmentCentavos(terms);
 	if (allotment <= 0) return { action: "ignore" };
 	return {
