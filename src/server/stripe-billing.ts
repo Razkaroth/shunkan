@@ -29,7 +29,7 @@ import {
 	rechargeGrantForPayment,
 	resolveMonthlyGrant,
 } from "../core/billing.ts";
-import { collectCursorPages, StripeListError } from "./stripe-list.ts";
+import { collectCursorPages, invoiceIdFromLinesUrl, StripeListError } from "./stripe-list.ts";
 import { isStripeCustomerId, type Profile } from "../core/users.ts";
 import { readProfiles, writeProfiles } from "../store/users.ts";
 import { readPlanTerms } from "./plan-terms.ts";
@@ -481,6 +481,36 @@ async function allInvoiceLines(stripe: Stripe, invoice: Stripe.Invoice): Promise
 	);
 }
 
+/**
+ * Preview invoices from createPreview use an `upcoming_in` id. The lines
+ * list URL names the invoice id that `/v1/invoices/{id}/lines` accepts.
+ * If that list cannot be finished, keep the first page so the billing
+ * view still shows remaining credit.
+ */
+async function allPreviewInvoiceLines(stripe: Stripe, preview: Stripe.Invoice): Promise<Stripe.InvoiceLineItem[]> {
+	if (!preview.lines.has_more) return preview.lines.data;
+	const listId = invoiceIdFromLinesUrl(preview.lines.url) ?? preview.id ?? null;
+	if (!listId) {
+		console.warn("Stripe preview invoice lines were incomplete; using the first page of the preview.");
+		return preview.lines.data;
+	}
+	try {
+		return await stripePages(
+			(startingAfter) => stripe.invoices.listLineItems(listId, {
+				limit: 100,
+				...(startingAfter ? { starting_after: startingAfter } : {}),
+			}),
+			"Stripe preview invoice lines were incomplete.",
+		);
+	} catch (err) {
+		console.warn(
+			"Stripe preview invoice lines could not be paged; using the first page of the preview.",
+			err instanceof Error ? err.message : err,
+		);
+		return preview.lines.data;
+	}
+}
+
 async function listCustomerGrants(stripe: Stripe, customerId: string): Promise<Stripe.Billing.CreditGrant[]> {
 	return stripePages(
 		(startingAfter) => stripe.billing.creditGrants.list({
@@ -549,7 +579,7 @@ export async function remainingCreditPools(customerId: string, now = Date.now())
 	let unbilled = 0;
 	try {
 		const preview = await stripe.invoices.createPreview({ customer: customerId });
-		const lines = await allInvoiceLines(stripe, preview);
+		const lines = await allPreviewInvoiceLines(stripe, preview);
 		unbilled = meteredUsageCentavos(lines.map((line) => ({
 			priceId: invoiceLinePriceId(line),
 			subtotalCentavos: line.subtotal,

@@ -10,6 +10,21 @@ export class StripeListError extends Error {
 	}
 }
 
+/**
+ * Invoice id from a Stripe lines list URL (`/v1/invoices/{id}/lines`).
+ * Preview invoices use a different object id than this URL.
+ */
+export function invoiceIdFromLinesUrl(url: string | null | undefined): string | null {
+	if (!url) return null;
+	const match = /\/v1\/invoices\/([^/?#]+)\/lines\/?/.exec(url);
+	if (!match?.[1]) return null;
+	try {
+		return decodeURIComponent(match[1]);
+	} catch {
+		return match[1];
+	}
+}
+
 export async function collectCursorPages<T extends { id?: string | null }>(
 	readPage: (startingAfter: string | undefined) => Promise<{ data: readonly T[]; has_more: boolean }>,
 	incompleteMessage: string,

@@ -4,7 +4,7 @@
  */
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { collectCursorPages } from "../src/server/stripe-list.ts";
+import { collectCursorPages, invoiceIdFromLinesUrl } from "../src/server/stripe-list.ts";
 
 describe("stripe list paging", () => {
 	test("collects every page until has_more is false", async () => {
@@ -34,6 +34,15 @@ describe("stripe list paging", () => {
 		}, "Stripe credit grant list was incomplete.");
 		assert.equal(calls, 7);
 		assert.deepEqual(items.map((item) => item.id), ["gr_1", "gr_2", "gr_3", "gr_4", "gr_5", "gr_6", "gr_7"]);
+	});
+
+	test("reads the invoice id from a preview lines URL", () => {
+		assert.equal(
+			invoiceIdFromLinesUrl("/v1/invoices/in_testpreviewlines/lines"),
+			"in_testpreviewlines",
+		);
+		assert.equal(invoiceIdFromLinesUrl("/v1/invoices/upcoming_in_testpreview/lines"), "upcoming_in_testpreview");
+		assert.equal(invoiceIdFromLinesUrl(null), null);
 	});
 
 	test("refuses a truncated list when the next cursor is missing", async () => {
