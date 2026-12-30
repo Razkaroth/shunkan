@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { folderEntries, folderEntryCheck, toggleSourceEntries, type SourceDirectory, type SourceEntrySelection } from "../src/core/index.ts";
+import { chainSourceDirectory, folderEntries, folderEntryCheck, toggleSourceEntries, type SourceDirectory, type SourceEntrySelection } from "../src/core/index.ts";
 const directory: SourceDirectory = {
 	organization: { version: 1, folders: [
 		{ id: "outer", name: "Outer", parentId: null, createdAt: "now" },
@@ -30,6 +30,19 @@ it("individual source selection rolls up checks without selecting other sources 
 	selected = toggleSourceEntries(directory, selected, "source", "a", false);
 	assert.equal(selected.folders.has("inner"), false); assert.equal(selected.folders.has("outer"), false);
 	assert.equal(selected.folders.has("empty"), true);
+});
+it("folder selection on the chains view directory skips hidden practice sources", () => {
+	const mixed: SourceDirectory = {
+		organization: { version: 1, folders: [{ id: "F", name: "Folder", parentId: null, createdAt: "now" }], placements: { visible: { folderId: "F" }, practice: { folderId: "F" } } },
+		sources: [
+			{ id: "visible", kind: "chat", label: "Lesson", createdAt: "now", chatKind: "teach" },
+			{ id: "practice", kind: "chat", label: "Practice", createdAt: "now", chatKind: "practice" },
+		],
+	};
+	const view = chainSourceDirectory(mixed);
+	const selected = toggleSourceEntries(view, none(), "folder", "F", true);
+	assert.deepEqual([...selected.sources], ["visible"]);
+	assert.equal(selected.sources.has("practice"), false);
 });
 it("a folder containing only another empty folder is fully selectable", () => {
 	const emptyTree = { ...directory, sources: [], organization: { ...directory.organization, placements: {} } };
