@@ -27,6 +27,10 @@ test("marketing homepage states the hosted product, the license, and the source"
 	assert.ok(html.includes(`href="${SHUNKAN_SOURCE}"`));
 	assert.ok(html.includes(`href="${LICENSE_URL}"`));
 	assert.ok(html.includes('href="/users"'));
+	assert.ok(html.includes('href="/privacy"'));
+	assert.ok(html.includes('href="/terms"'));
+	assert.ok(html.includes('href="/refund"'));
+	assert.ok(html.includes('href="/source"'));
 	assert.match(html, /knowledge-graph\.webp/);
 	assert.match(html, /teaching-session\.webp/);
 	assert.equal(SHUNKAN_SOURCE, "https://github.com/Razkaroth/shunkan");
