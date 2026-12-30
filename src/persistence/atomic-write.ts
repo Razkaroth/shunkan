@@ -34,7 +34,10 @@ export function writeFileAtomicSync(
 		} finally {
 			fs.closeSync(fd);
 		}
-		if (renameRetryingSync(tmp, file, options?.allowInPlaceFallback ?? false)) return;
+		if (renameRetryingSync(tmp, file, options?.allowInPlaceFallback ?? false)) {
+			syncParentDirectory(file);
+			return;
+		}
 		target = fs.openSync(file, "w");
 	} catch (error) {
 		removeTemp(tmp);
@@ -91,6 +94,16 @@ function isSharingViolation(error: unknown, file: string): boolean {
 	}
 	if (!stat) return true;
 	return stat.isFile() && (stat.mode & 0o200) !== 0;
+}
+
+/** Persist the renamed directory entry. File fsync alone does not. */
+function syncParentDirectory(file: string): void {
+	const fd = fs.openSync(path.dirname(file), "r");
+	try {
+		fs.fsyncSync(fd);
+	} finally {
+		fs.closeSync(fd);
+	}
 }
 
 function removeTemp(tmp: string): void {
